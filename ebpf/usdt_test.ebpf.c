@@ -200,14 +200,12 @@ int BPF_USDT(uint8_args, u8 arg0, u8 arg1)
 // Multi-probe dispatcher
 // ============================================================================
 
-// Multi-probe entrypoint that dispatches to individual handlers based on cookie
-// Similar to cuda.ebpf.c, uses the low 32 bits of cookie for dispatch
+// Multi-probe entrypoint that dispatches to individual handlers based on the
+// user cookie. Similar to cuda.ebpf.c.
 SEC("usdt/usdt_test_multi")
 int usdt_test_multi(struct pt_regs *ctx)
 {
-  // Extract user cookie from low 32 bits (high 32 bits contain spec ID)
-  u64 full_cookie = bpf_get_attach_cookie(ctx);
-  u32 probe_id    = (u32)(full_cookie & 0xFFFFFFFF);
+  u32 probe_id = bpf_usdt_cookie(ctx);
 
   DEBUG_PRINT("usdt_test_multi called with probe_id=%u", probe_id);
 

@@ -23,3 +23,38 @@ jobs:
 
       - name: Run tests
         run: sudo make test
+
+  # Run the BPF integration tests on specific kernels in a VM. 5.10 has no
+  # bpf_get_attach_cookie, so only the fallback (-DUSDT_NO_ATTACH_COOKIE)
+  # path runs there; the cookie tests skip themselves.
+  test-kernels:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        kernel: ["5.10", "5.15", "6.6"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install systemtap-sdt-dev and qemu
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y systemtap-sdt-dev qemu-system-x86
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Install vimto
+        run: CGO_ENABLED=0 go install lmb.io/vimto@v0.4.0
+
+      - name: Run tests on Linux ${{ matrix.kernel }}
+        run: |
+          go test -c -o usdt.test .
+          vimto -sudo -kernel ghcr.io/cilium/ci-kernels:${{ matrix.kernel }} exec -- ./usdt.test -test.v -test.count=1
