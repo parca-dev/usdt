@@ -88,6 +88,7 @@ static EBPF_INLINE int __bpf_usdt_get_reg_val(struct pt_regs *ctx, u8 reg_id, un
   return bpf_probe_read_kernel(val, sizeof(*val), (void *)ctx + reg_off);
 }
 
+#ifndef USDT_NO_ATTACH_COOKIE
 // Helper function to get spec_id from context
 // The BPF cookie is split: high 32 bits = spec ID, low 32 bits = user cookie
 static EBPF_INLINE int __bpf_usdt_spec_id(struct pt_regs *ctx)
@@ -104,21 +105,51 @@ static EBPF_INLINE UNUSED u32 __bpf_usdt_cookie(struct pt_regs *ctx)
   return (u32)(cookie & 0xFFFFFFFF);
 }
 
+static EBPF_INLINE struct bpf_usdt_spec *__bpf_usdt_get_spec(struct pt_regs *ctx)
+{
+  int spec_id = __bpf_usdt_spec_id(ctx);
+  return bpf_map_lookup_elem(&__bpf_usdt_specs, &spec_id);
+}
+#else
+// Fallback for kernels without bpf_get_attach_cookie (before 5.15). The
+// loader (usdt.AttachUprobesFallback) gives every program instance its own
+// one-entry __bpf_usdt_fallback_spec map holding that probe's spec, with the
+// user cookie in spec->usdt_cookie.
+extern struct usdt_fallback_spec_t __bpf_usdt_fallback_spec;
+
+static EBPF_INLINE struct bpf_usdt_spec *__bpf_usdt_get_spec(UNUSED struct pt_regs *ctx)
+{
+  u32 zero = 0;
+  return bpf_map_lookup_elem(&__bpf_usdt_fallback_spec, &zero);
+}
+
+static EBPF_INLINE UNUSED u32 __bpf_usdt_cookie(struct pt_regs *ctx)
+{
+  struct bpf_usdt_spec *spec = __bpf_usdt_get_spec(ctx);
+  return spec ? (u32)spec->usdt_cookie : 0;
+}
+#endif
+
+// User cookie the probe was attached with (low 32 bits of the attach cookie,
+// or spec->usdt_cookie in fallback mode). Use this instead of calling
+// bpf_get_attach_cookie directly so the program also builds with
+// USDT_NO_ATTACH_COOKIE.
+static EBPF_INLINE UNUSED u32 bpf_usdt_cookie(struct pt_regs *ctx)
+{
+  return __bpf_usdt_cookie(ctx);
+}
+
 // libbpf-compatible function to fetch USDT arguments
 static EBPF_INLINE UNUSED int bpf_usdt_arg(struct pt_regs *ctx, u64 arg_num, long *res)
 {
   struct bpf_usdt_spec *spec;
   struct bpf_usdt_arg_spec *arg_spec;
   unsigned long val;
-  int err, spec_id;
+  int err;
 
   *res = 0;
 
-  spec_id = __bpf_usdt_spec_id(ctx);
-  if (spec_id < 0)
-    return -1;
-
-  spec = bpf_map_lookup_elem(&__bpf_usdt_specs, &spec_id);
+  spec = __bpf_usdt_get_spec(ctx);
   if (!spec)
     return -1;
 

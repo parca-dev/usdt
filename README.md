@@ -64,6 +64,34 @@ pl, err := usdt.AttachUprobes(exe, myObjs.BpfUsdtSpecs, probes, progs, cookies)
 defer pl.Close()
 ```
 
+### Kernels without attach cookies (before 5.15)
+
+`bpf_usdt_arg()` normally finds a probe's argument spec through the attach
+cookie (`bpf_get_attach_cookie`, Linux 5.15+). For older kernels such as 5.10,
+build your BPF code a second time with `-DUSDT_NO_ATTACH_COOKIE`. That build
+never calls `bpf_get_attach_cookie`; each program reads its spec from a
+one-entry `__bpf_usdt_fallback_spec` map instead. `BPF_USDT()`,
+`bpf_usdt_argN()`, `BPF_USDT_CALL()` and `bpf_usdt_cookie()` work the same in
+both builds. Call `bpf_usdt_cookie(ctx)` rather than `bpf_get_attach_cookie`
+directly to read the user cookie.
+
+Pick the object at runtime and attach with `AttachUprobesFallback`, which
+loads one program instance per probe:
+
+```go
+if usdt.HaveAttachCookie() {
+    // As above: PopulateSpecMap, MergeCookies, AttachUprobes.
+} else {
+    // collSpec was built with -DUSDT_NO_ATTACH_COOKIE; coll = ebpf.NewCollection(collSpec).
+    progSpecs := []*ebpf.ProgramSpec{collSpec.Programs["myprobe"] /* one per probe */}
+    pl, err := usdt.AttachUprobesFallback(exe, probes, progSpecs, coll.Maps, userCookies)
+    defer pl.Close()
+}
+```
+
+Kernels before 5.11 also charge BPF maps to `RLIMIT_MEMLOCK`, so call
+`rlimit.RemoveMemlock()` first.
+
 ### Custom ELF reader
 
 Implement the `ELFReader` interface to use your own ELF parser:
@@ -147,7 +175,7 @@ make test
 - Go 1.25+
 - clang (for `go generate` / bpf2go BPF compilation)
 - `systemtap-sdt-dev` (for test probes, provides `sys/sdt.h`)
-- Requires Linux 5.15+ for bpf_get_attach_cookie
+- Linux 5.15+ for bpf_get_attach_cookie, or 5.10+ with the `USDT_NO_ATTACH_COOKIE` fallback build
 
 ## License
 

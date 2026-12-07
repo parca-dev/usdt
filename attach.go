@@ -20,6 +20,9 @@ type ProbeLinks struct {
 	Links   []link.Link
 	SpecIDs []uint32
 	SpecMap *ebpf.Map
+	// Progs are program instances owned by the links, such as those
+	// AttachUprobesFallback loads. They are closed on Unload.
+	Progs []*ebpf.Program
 }
 
 // Close detaches all probes and removes their spec map entries.
@@ -30,6 +33,11 @@ func (pl *ProbeLinks) Unload() error {
 	var errs []error
 	for _, l := range pl.Links {
 		if err := l.Close(); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	for _, p := range pl.Progs {
+		if err := p.Close(); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -116,6 +124,11 @@ func AttachUprobes(exe *link.Executable, specMap *ebpf.Map, probes []Probe,
 			// Clean up already-attached links.
 			for _, lnk := range links {
 				lnk.Close()
+			}
+			if opts.Cookie != 0 && errors.Is(err, ebpf.ErrNotSupported) {
+				return nil, fmt.Errorf("attach probe %s at 0x%x: kernel does not support "+
+					"attach cookies (needs 5.15), use AttachUprobesFallback: %w",
+					p.Name, p.Location, err)
 			}
 			return nil, fmt.Errorf("attach probe %s at 0x%x: %w", p.Name, p.Location, err)
 		}
